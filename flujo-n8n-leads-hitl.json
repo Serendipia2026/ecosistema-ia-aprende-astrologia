@@ -1,0 +1,128 @@
+{
+  "name": "Aprende Astrologia - Atencion de Leads (IA + HITL)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [ { "field": "minutes", "minutesInterval": 1 } ] }
+      },
+      "id": "node-schedule",
+      "name": "1 - Trigger (cada 1 min)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [ 240, 300 ]
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": { "__rl": true, "value": "app0GL8dXcB8YHcEx", "mode": "id" },
+        "table": { "__rl": true, "value": "tblJbyGpAGTgjMGU7", "mode": "id" },
+        "filterByFormula": "={Estado}=\"Pendiente\"",
+        "options": {}
+      },
+      "id": "node-search-pendientes",
+      "name": "2 - Airtable: Leads Pendientes",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [ 460, 300 ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [ { "name": "anthropic-version", "value": "2023-06-01" } ] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-sonnet-4-5\",\n  \"max_tokens\": 400,\n  \"system\": \"Actuas como asesor/a de Aprende Astrologia. DIRECTRICES DE MARCA (RAG): tono calido, poetico y educativo; nada de prediccion; inclusion. TAREA: (1) clasifica el Segmento del lead como 'Formacion (High Ticket)', 'Infoproducto (Low Ticket)' o 'Post-Venta / Soporte'; (2) asigna Prioridad Alta/Media/Baja; (3) redacta una respuesta breve y calida. Devolve SOLO JSON: {\\\"segmento\\\":..., \\\"prioridad\\\":..., \\\"respuesta\\\":...}\",\n  \"messages\": [ { \"role\": \"user\", \"content\": \"Lead: {{$json[\"Nombre\"]}} | Tipo de Form: {{$json[\"Tipo de Form\"]}} | Fuente: {{$json[\"Fuente\"]}} | Consulta: {{$json[\"Notas\"]}}\" } ]\n}",
+        "options": {}
+      },
+      "id": "node-claude",
+      "name": "3 - IA Claude (clasifica + redacta)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [ 680, 300 ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mapea la respuesta de Claude (Message.Content -> JSON)\nconst raw = $json.content?.[0]?.text || '{}';\nlet out;\ntry { out = JSON.parse(raw); } catch (e) { out = { _error: true, raw }; }\nreturn [{ json: out }];"
+      },
+      "id": "node-parse",
+      "name": "4 - Parse respuesta IA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [ 900, 300 ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "base": { "__rl": true, "value": "app0GL8dXcB8YHcEx", "mode": "id" },
+        "table": { "__rl": true, "value": "tblJbyGpAGTgjMGU7", "mode": "id" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "id": "={{ $('2 - Airtable: Leads Pendientes').item.json.id }}",
+            "Estado": "En revisión",
+            "Segmento": "={{ $json.segmento }}",
+            "Prioridad IA": "={{ $json.prioridad }}",
+            "Respuesta IA": "={{ $json.respuesta }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "node-update",
+      "name": "5 - Airtable: guarda borrador (En revisión)",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [ 1120, 300 ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": { "__rl": true, "value": "#aprobaciones", "mode": "name" },
+        "text": "=Nuevo borrador para *{{ $('2 - Airtable: Leads Pendientes').item.json.Nombre }}* ({{ $json.segmento }} · {{ $json.prioridad }})\n\n{{ $json.respuesta }}\n\nAprobá tildando *Aprobado* en Airtable: https://airtable.com/app0GL8dXcB8YHcEx/tblJbyGpAGTgjMGU7/{{ $('2 - Airtable: Leads Pendientes').item.json.id }}",
+        "otherOptions": {}
+      },
+      "id": "node-slack",
+      "name": "6 - Slack: aviso HITL",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [ 1340, 300 ]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": { "__rl": true, "value": "app0GL8dXcB8YHcEx", "mode": "id" },
+        "table": { "__rl": true, "value": "tbluQ2oJT11y3oL2P", "mode": "id" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Resumen": "Falla API IA o dato faltante",
+            "Nodo / Paso": "3 - IA Claude",
+            "Tipo": "Falla API IA",
+            "Detalle": "={{ JSON.stringify($json) }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "node-errlog",
+      "name": "E - Airtable: Log de Errores",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [ 900, 500 ]
+    }
+  ],
+  "connections": {
+    "1 - Trigger (cada 1 min)": { "main": [ [ { "node": "2 - Airtable: Leads Pendientes", "type": "main", "index": 0 } ] ] },
+    "2 - Airtable: Leads Pendientes": { "main": [ [ { "node": "3 - IA Claude (clasifica + redacta)", "type": "main", "index": 0 } ] ] },
+    "3 - IA Claude (clasifica + redacta)": { "main": [ [ { "node": "4 - Parse respuesta IA", "type": "main", "index": 0 } ], [ { "node": "E - Airtable: Log de Errores", "type": "main", "index": 0 } ] ] },
+    "4 - Parse respuesta IA": { "main": [ [ { "node": "5 - Airtable: guarda borrador (En revisión)", "type": "main", "index": 0 } ] ] },
+    "5 - Airtable: guarda borrador (En revisión)": { "main": [ [ { "node": "6 - Slack: aviso HITL", "type": "main", "index": 0 } ] ] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "meta": {
+    "notes": "REFERENCIA. Workflow A (Generacion): detecta leads Pendientes, la IA clasifica y redacta, guarda borrador en Airtable (Estado='En revisión') y avisa por Slack (HITL). Al importar hay que crear/seleccionar las credenciales (Airtable, Anthropic, Slack). La rama de error del nodo IA escribe en 'Log de Errores' (Resume). Workflow B (Publicacion, aparte): trigger Schedule -> Airtable search filterByFormula AND({Aprobado}=1,{Estado}='Aprobado por Humano') -> WhatsApp/Gmail -> update Estado='Contactado'."
+  }
+}
